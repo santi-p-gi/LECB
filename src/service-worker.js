@@ -80,6 +80,13 @@ self.addEventListener('fetch', (evento) => {
     return;
   }
 
+  // El traductor (≈ 31 MB): en su propia caché, que no se borra al publicar una versión nueva
+  // de la web (la carpeta lleva versión: /traductor/v1/). Lo descarga LECB solo si el lector lo pide.
+  if (propio && url.pathname.startsWith('/traductor/')) {
+    evento.respondWith(primeroCache(pedido, 'lecb-traductor'));
+    return;
+  }
+
   // Las tipografías de Google: primero caché (se guardan la primera vez que se usan).
   if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
     evento.respondWith(primeroCache(pedido, CACHE_FUENTES));

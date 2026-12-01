@@ -4,7 +4,7 @@ import {
   type Animacion,
   type Fuente, type Preferencias, type Tema,
 } from '../preferencias';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { AnimacionIcono, Interlineado } from './Iconos';
 import { contarEvento } from '../estadisticas';
 
@@ -212,9 +212,10 @@ interface PanelAjustesProps {
   soloTema?: boolean;
   onVerGuia?: () => void;
   vistaPdf?: { texto: boolean; onCambiar: (texto: boolean) => void };
+  idioma?: ReactNode; // "Leer en español" (solo libros en inglés)
 }
 
-export function PanelAjustes({ abierto, prefs, onCambiar, soloTema = false, onVerGuia, vistaPdf }: PanelAjustesProps) {
+export function PanelAjustes({ abierto, prefs, onCambiar, soloTema = false, onVerGuia, vistaPdf, idioma }: PanelAjustesProps) {
   // (en PDF, con el celular acostado no hay doble página: las hojas quedarían diminutas)
   const hayDoble = vistaPdf && !vistaPdf.texto
     ? window.innerWidth >= 820 && window.innerHeight >= 500
@@ -232,6 +233,7 @@ export function PanelAjustes({ abierto, prefs, onCambiar, soloTema = false, onVe
           ))}
         </div>
       </div>
+      {idioma}
       {vistaPdf && (
         <div className="grupo">
           <p className="grupo-tit">Vista</p>

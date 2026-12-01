@@ -114,6 +114,7 @@ export default function App() {
           colecciones: [],
           modoTexto: false,
           volverA: null,
+          leerTraducido: false,
           ...extra,
         },
         archivo,

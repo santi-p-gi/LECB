@@ -30,6 +30,9 @@ export type Evento =
   | 'pantalla-completa'
   | 'modo-texto'
   | 'diccionario'
+  | 'traductor-descargado'
+  | 'traducir'
+  | 'leer-traducido'
   | 'avisos-con-zona'
   | 'avisos-sin-zona';
 

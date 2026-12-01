@@ -5,6 +5,17 @@ import { colorDePortada, colorDeRespaldo } from './colores';
 interface SeccionSerializada {
   url: string;
   output: string;
+  index: number;
+  cfiBase: string;
+}
+
+// "Leer en español": si el libro tiene una traducción puesta, cada capítulo pasa por ella
+// antes de mostrarse (ver traduccionEpub.ts). null = el libro se muestra como es.
+type Traduccion = (xhtml: string, seccion: SeccionSerializada) => Promise<string>;
+const traducciones = new WeakMap<Book, Traduccion>();
+export function ponerTraduccion(book: Book, traduccion: Traduccion | null) {
+  if (traduccion) traducciones.set(book, traduccion);
+  else traducciones.delete(book);
 }
 
 // Abre un EPUB sin copiar todas sus imágenes de entrada.
@@ -15,6 +26,10 @@ export function abrirEpub(data: ArrayBuffer): Book {
   const book = ePub(data, { replacements: 'none' });
 
   book.spine.hooks.serialize.register(async (_: string, seccion: SeccionSerializada) => {
+    // Primero la traducción (si está puesta), después las imágenes.
+    const traducir = traducciones.get(book);
+    if (traducir) seccion.output = await traducir(seccion.output, seccion);
+
     const recursos = book.resources as unknown as {
       urls: string[];
       relativeTo(url: string): string[];

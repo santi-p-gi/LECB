@@ -1,0 +1,13 @@
+Traductor de LECB (inglés → español, dentro del dispositivo)
+
+worker/  Motor Bergamot, de bergamot-translator 0.4.9 (paquete npm @browsermt/bergamot-translator),
+         sin cambios. Código: https://github.com/browsermt/bergamot-translator
+en-es/   Modelo inglés→español "base-memory" que usa Firefox Translations (Mozilla),
+         tal cual se publica, comprimido con gzip (solo se cambió la extensión a .dat).
+         https://github.com/mozilla/translations
+         - model.enes.dat = model.enes.intgemm.alphas.bin.gz
+         - lex.enes.dat   = lex.50.50.enes.s2t.bin.gz
+         - vocab.enes.dat = vocab.enes.spm.gz
+
+Licencia: Mozilla Public License 2.0 (ver LICENSE-MPL-2.0.txt).
+La versión adaptada del código que usa LECB está en src/vendor/bergamot-translator.js.

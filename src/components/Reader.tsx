@@ -3,7 +3,7 @@
 // hojas, lomo, cantos, cabeceras, números de página, barras, índice y ajustes.
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { EpubCFI, type Book, type Rendition } from 'epubjs';
-import { abrirEpub, calcularPaginas, ubicarCapitulos } from '../epub';
+import { abrirEpub, calcularPaginas, ponerTraduccion, ubicarCapitulos } from '../epub';
 import { getBook, getBookFile, updateBook, type BookMeta, type ColorSubrayado, type Marcador, type Subrayado } from '../db';
 import { COLORES_SUBRAYADO, descargarSubrayados } from '../subrayados';
 import { EditorNota, ListaSubrayados, MenuSubrayado, NotasMargen, type NotaVisible, type PosicionMenu } from './Subrayados';
@@ -26,6 +26,9 @@ import './Reader.css';
 import GuiaLector, { guiaYaVista } from './Guia';
 import { contarEvento } from '../estadisticas';
 import { MarcasIndice, PastillaVolver, useIndiceEnCapitulo, usePuntoLectura } from './PuntoLectura';
+import { ControlTraduccion, PanelTraduccion } from './Traduccion';
+import { esIngles, traducirVarios } from '../traductor';
+import { ATRIBUTO_ORIGINAL, cfiDeBloqueOriginal, pretraducir, SELECTOR_BLOQUES, traducirCapitulo } from '../traduccionEpub';
 
 interface ReaderProps {
   bookId: string;
@@ -57,6 +60,9 @@ interface Posicion {
   spine: number;
   pagSeccion: number; // página dentro del archivo actual (empieza en 1)
   pagSeccionFin: number;
+  // La posición que se guarda (por dónde iba, marcadores). Leyendo traducido es la del párrafo,
+  // que vale igual en inglés y en español; si no, la misma que "inicio".
+  seguro: string;
 }
 
 // Datos de las "páginas" (se calculan una vez por libro y se guardan).
@@ -200,6 +206,13 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
   const [menu, setMenu] = useState<{ posicion: PosicionMenu; nuevo?: { cfi: string; texto: string }; id?: string } | null>(null);
   const [notaAbierta, setNotaAbierta] = useState<string | null>(null); // id del subrayado cuya nota se edita
   const [definiendo, setDefiniendo] = useState<string | null>(null); // palabra abierta en el diccionario
+  // Traducción: panel de "Traducir"/"Ver original", y el modo "Leer en español" (libros en inglés).
+  const [traduciendo, setTraduciendo] = useState<{ texto: string; modo: 'traducir' | 'original' } | null>(null);
+  const [enEspanol, setEnEspanol] = useState(false);
+  const [progresoCapitulo, setProgresoCapitulo] = useState<number | null>(null); // % del capítulo traducido
+  const [errorTraduccion, setErrorTraduccion] = useState(false);
+  const pretraducidos = useRef(new Set<number>());
+  const [titulosEs, setTitulosEs] = useState<Map<string, string>>(new Map()); // índice traducido
   const [notasVisibles, setNotasVisibles] = useState<NotaVisible[]>([]); // notas en la página actual
   const [inmersivo, setInmersivo] = useState(false);
   const [arrastre, setArrastre] = useState<number | null>(null); // valor de la barra mientras se arrastra
@@ -249,6 +262,8 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
       setSubrayados(m.highlights);
       subrayadosRef.current = m.highlights;
       setIndice(plano);
+      const idioma = (book.packaging?.metadata as { language?: string } | undefined)?.language;
+      setEnEspanol(m.leerTraducido && esIngles(idioma));
       if (m.locations) {
         book.locations.load(m.locations);
         setPaginas(infoPaginas(book));
@@ -309,6 +324,53 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
     };
   }, [prefs.doble, prefs.completa]);
 
+  /* ---------- Leer en español: cada capítulo se traduce antes de mostrarse ---------- */
+  useEffect(() => {
+    const book = bookRef.current;
+    if (!listo || !book || !enEspanol) return;
+    ponerTraduccion(book, async (xhtml, seccion) => {
+      try {
+        return await traducirCapitulo(xhtml, {
+          cfiBase: seccion.cfiBase,
+          subrayados: subrayadosRef.current,
+          alAvanzar: (hechos, total) => setProgresoCapitulo(hechos < total ? Math.floor((hechos / total) * 100) : null),
+        });
+      } catch (err) {
+        console.error(err);
+        setErrorTraduccion(true);
+        return xhtml; // si falla, el capítulo se muestra en inglés
+      } finally {
+        setProgresoCapitulo(null);
+      }
+    });
+    return () => ponerTraduccion(book, null);
+  }, [listo, enEspanol]);
+
+  // Los títulos del índice también se traducen (arriba, en la cabecera y en el índice).
+  useEffect(() => {
+    if (!enEspanol || !indice.length) return;
+    let vigente = true;
+    const titulos = [...new Set(indice.map((i) => i.label))];
+    traducirVarios(titulos, { prioridad: 1 })
+      .then((es) => vigente && setTitulosEs(new Map(titulos.map((t, i) => [t, es[i]]))))
+      .catch(() => {});
+    return () => {
+      vigente = false;
+    };
+  }, [enEspanol, indice]);
+  const titulo = (label: string) => (enEspanol ? titulosEs.get(label) ?? label : label);
+
+  // Mientras se lee, el capítulo siguiente se traduce de antemano (así al llegar ya está).
+  const spineActual = pos?.spine;
+  useEffect(() => {
+    const book = bookRef.current;
+    if (!enEspanol || !book || spineActual === undefined || !mostrando) return;
+    const siguiente = spineActual + 1;
+    if (pretraducidos.current.has(siguiente)) return;
+    pretraducidos.current.add(siguiente);
+    pretraducir(book, siguiente).catch(() => pretraducidos.current.delete(siguiente));
+  }, [enEspanol, spineActual, mostrando]);
+
   /* ---------- 3. Mostrar el libro (se rehace al cambiar medidas o tipografía) ---------- */
   // Las funciones de eventos cambian en cada dibujo; epub.js siempre llama a la última versión.
   const eventos = useRef({
@@ -350,6 +412,15 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
       colores.id = 'lecb-colores';
       colores.textContent = cssColores(temaActual.current);
       doc.head.append(tipo, colores);
+      if (enEspanol) {
+        // Leyendo traducido, cada subrayado (hecho sobre el original) se ve como un párrafo marcado.
+        // (!important: el tema deja transparente el fondo de todo el texto)
+        const marcas = doc.createElement('style');
+        marcas.textContent = (Object.keys(COLORES_SUBRAYADO) as ColorSubrayado[])
+          .map((c) => `body [data-lecb-subrayado="${c}"]{background-color:color-mix(in srgb,${COLORES_SUBRAYADO[c].color} 32%,transparent) !important;border-radius:3px}`)
+          .join('');
+        doc.head.append(marcas);
+      }
       // Las barras aparecen al mover el mouse de verdad. En el celular, cada toque también
       // genera un "movimiento de mouse" falso: ese no cuenta (si no, aparecían al pasar página).
       doc.addEventListener('pointermove', (e) => {
@@ -376,11 +447,16 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
     rendition.on('selected', (cfi: string, contents: { window: Window }) => eventos.current.alSeleccionar(cfi, contents));
 
     // Los subrayados guardados se dibujan solos cuando aparece su capítulo.
-    for (const s of subrayadosRef.current) dibujarSubrayado(rendition, s);
+    // (Leyendo traducido no: ahí se marca el párrafo, ver traducirCapitulo.)
+    if (!enEspanol) for (const s of subrayadosRef.current) dibujarSubrayado(rendition, s);
 
-    const objetivo = cfiActual.current;
-    rendition
-      .display(objetivo ?? undefined)
+    let objetivo = cfiActual.current;
+    // Leyendo traducido, una posición exacta del original se lleva a su párrafo.
+    Promise.resolve(enEspanol && objetivo ? cfiDeBloqueOriginal(book, objetivo) : objetivo)
+      .then((destino) => {
+        objetivo = destino;
+        return rendition.display(objetivo ?? undefined);
+      })
       .catch(() => rendition.display()) // si la posición guardada ya no sirve, desde el principio
       .then(async () => {
         // Las tipografías pueden terminar de descargarse después de mostrar el texto; al cambiar
@@ -409,7 +485,7 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
     };
     // prefs.tema no está: el color se cambia sin rehacer (efecto 4).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [listo, L, prefs.fuente, prefs.tam, prefs.lh]);
+  }, [listo, L, prefs.fuente, prefs.tam, prefs.lh, enEspanol]);
 
   /* ---------- 4. Cambiar colores sin volver a paginar ---------- */
   useEffect(() => {
@@ -421,7 +497,7 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
     }
     // En el tema noche los subrayados se pintan distinto (sobre fondo oscuro).
     const r = renditionRef.current;
-    if (r) for (const s of subrayadosRef.current) {
+    if (r && !enEspanol) for (const s of subrayadosRef.current) {
       quitarSubrayado(r, s);
       dibujarSubrayado(r, s);
     }
@@ -455,9 +531,12 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
     (dir > 0 ? r.next() : r.prev()).then(() => animarFundido(visorRef.current, dir, prefs.animacion));
   }
 
-  function irA(destino: string) {
-    renditionRef.current?.display(destino);
+  async function irA(destino: string) {
     setPanel(null);
+    // Leyendo traducido, las posiciones exactas del original (subrayados, búsqueda) van a su párrafo.
+    const book = bookRef.current;
+    const d = enEspanol && book ? await cfiDeBloqueOriginal(book, destino) : destino;
+    renditionRef.current?.display(d);
   }
 
   function irAPagina(n: number) {
@@ -526,9 +605,12 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
   }
 
   function alTeclear(e: KeyboardEvent) {
-    // Con el diccionario abierto, el teclado no mueve el libro (Escape lo cierra).
-    if (definiendo) {
-      if (e.key === 'Escape') setDefiniendo(null);
+    // Con el diccionario o la traducción abiertos, el teclado no mueve el libro (Escape los cierra).
+    if (definiendo || traduciendo) {
+      if (e.key === 'Escape') {
+        setDefiniendo(null);
+        setTraduciendo(null);
+      }
       return;
     }
     // Con la guía abierta, el teclado no mueve el libro (Escape la cierra).
@@ -575,15 +657,17 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
     if (!book) return;
     cfiActual.current = loc.start.cfi;
     voz.alCambiarPagina(); // si está leyendo en voz alta, sigue con la página nueva
+    const seguro = enEspanol ? cfiDelParrafo(loc.start.cfi) : loc.start.cfi;
     setPos({
       inicio: loc.start.cfi,
       fin: loc.end.cfi,
       spine: loc.start.index,
       pagSeccion: loc.start.displayed.page,
       pagSeccionFin: loc.end.displayed.page,
+      seguro,
     });
 
-    const cambios: Partial<BookMeta> = { location: loc.start.cfi, lastOpenedAt: Date.now() };
+    const cambios: Partial<BookMeta> = { location: seguro, lastOpenedAt: Date.now() };
     const total = book.locations.length();
     if (total) {
       cambios.progress = book.locations.percentageFromCfi(loc.start.cfi);
@@ -617,6 +701,60 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
     alSeleccionar,
     alTocarSubrayado,
   };
+
+  /* ---------- traducción ---------- */
+  // La posición del párrafo que contiene un punto del libro que se está viendo.
+  function cfiDelParrafo(cfi: string) {
+    const r = renditionRef.current;
+    try {
+      const rango = r?.getRange(cfi) as Range | undefined;
+      if (!r || !rango) return cfi;
+      const nodo = rango.startContainer;
+      const el = nodo.nodeType === Node.ELEMENT_NODE ? (nodo as Element) : nodo.parentElement;
+      const bloque = el?.closest(`[${ATRIBUTO_ORIGINAL}]`) ?? el?.closest(SELECTOR_BLOQUES) ?? el;
+      if (!bloque) return cfi;
+      const contenidos = r.getContents() as unknown as { document: Document; cfiFromNode(n: Node): string }[];
+      return contenidos.find((c) => c.document === bloque.ownerDocument)?.cfiFromNode(bloque) ?? cfi;
+    } catch {
+      return cfi;
+    }
+  }
+
+  function cambiarIdioma(activa: boolean) {
+    if (activa === enEspanol) return;
+    // Al cambiar de idioma se vuelve a armar el libro: se reabre en el mismo párrafo.
+    if (pos) cfiActual.current = cfiDelParrafo(pos.inicio);
+    setMenu(null);
+    setErrorTraduccion(false);
+    setEnEspanol(activa);
+    updateBook(bookId, { leerTraducido: activa });
+    if (activa) contarEvento('leer-traducido');
+  }
+
+  function traducirSeleccion() {
+    if (!menu?.nuevo) return;
+    setTraduciendo({ texto: menu.nuevo.texto, modo: 'traducir' });
+    contarEvento('traducir');
+    cerrarMenu();
+  }
+
+  // Leyendo traducido: cómo eran en inglés los párrafos de lo seleccionado.
+  function verOriginal() {
+    if (!menu?.nuevo) return;
+    let texto = menu.nuevo.texto;
+    try {
+      const rango = renditionRef.current?.getRange(menu.nuevo.cfi) as Range | undefined;
+      const doc = rango?.startContainer.ownerDocument;
+      if (rango && doc) {
+        const parrafos = [...doc.querySelectorAll(`[${ATRIBUTO_ORIGINAL}]`)].filter((b) => rango.intersectsNode(b));
+        if (parrafos.length) texto = parrafos.map((b) => b.getAttribute(ATRIBUTO_ORIGINAL)).join('\n\n');
+      }
+    } catch {
+      // si no se ubica, se muestra lo seleccionado
+    }
+    setTraduciendo({ texto, modo: 'original' });
+    cerrarMenu();
+  }
 
   /* ---------- subrayados ---------- */
   function dibujarSubrayado(r: Rendition, s: Subrayado) {
@@ -725,8 +863,11 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
   // Idioma del libro (de sus datos), para buscar la palabra en la sección correcta del diccionario.
   const idiomaLibro = () =>
     String((bookRef.current?.packaging?.metadata as { language?: string } | undefined)?.language ?? 'es').slice(0, 2).toLowerCase();
+  // Leyendo traducido, el texto que se ve (y se busca en el diccionario) está en español.
+  const idiomaVisible = () => (enEspanol ? 'es' : idiomaLibro());
 
   const cerrarDiccionario = () => setDefiniendo(null);
+  const cerrarTraduccion = () => setTraduciendo(null);
 
   function definirSeleccion() {
     if (!menu?.nuevo) return;
@@ -801,6 +942,8 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
   function irAResultado(r: Resultado) {
     const rendition = renditionRef.current;
     if (!rendition) return;
+    // Leyendo traducido, la búsqueda (que es sobre el original) lleva al párrafo, sin resaltar.
+    if (enEspanol) return void irA(r.cfi);
     setPanel(null);
     rendition.display(r.cfi).then(() => {
       // Resaltamos la coincidencia unos segundos para encontrarla en la página.
@@ -837,7 +980,7 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
     if (!pos) return;
     const nuevos = marcada
       ? marcadores.filter((m) => !marcadoresAqui.includes(m))
-      : [...marcadores, { cfi: pos.inicio, etiqueta: capitulo?.label ?? meta?.title ?? '', pagina: pagIni, creado: Date.now() }]
+      : [...marcadores, { cfi: pos.seguro, etiqueta: capitulo?.label ?? meta?.title ?? '', pagina: pagIni, creado: Date.now() }]
           .sort((a, b) => compararCfi(a.cfi, b.cfi));
     setMarcadores(nuevos);
     updateBook(bookId, { bookmarks: nuevos });
@@ -899,7 +1042,7 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
   const progreso = pagIni && total > 1 ? (pagIni - 1) / (total - 1) : 0;
 
   // Hasta dónde había llegado, si ahora está releyendo más atrás (o saltó a otro lado).
-  const punto = usePuntoLectura(bookId, pos && pagIni ? { destino: pos.inicio, pagina: pagIni } : null, meta?.volverA, L.doble ? 4 : 2);
+  const punto = usePuntoLectura(bookId, pos && pagIni ? { destino: pos.seguro, pagina: pagIni } : null, meta?.volverA, L.doble ? 4 : 2);
   useIndiceEnCapitulo(panel === 'indice' && pestana === 'indice');
   const capituloDeCfi = (cfi: string) => {
     let c: ItemIndice | null = null;
@@ -942,7 +1085,7 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
   };
 
   const autor = meta?.author ?? '';
-  const tituloCap = capitulo?.label ?? '';
+  const tituloCap = capitulo ? titulo(capitulo.label) : '';
   const g = geometriaVisor(L);
   const anchoLibro = L.doble ? 2 * L.pw : L.pw;
   // Tarjetas de notas al costado: solo si el lector las quiere y hay lugar fuera del libro.
@@ -1023,7 +1166,18 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
               ref={visorRef}
               style={{ left: g.left, top: g.top, width: g.width, height: g.height }}
             />
-            {!mostrando && <p className="cargando">Abriendo libro…</p>}
+            {!mostrando && progresoCapitulo === null && <p className="cargando">{enEspanol ? 'Abriendo y traduciendo…' : 'Abriendo libro…'}</p>}
+            {progresoCapitulo !== null && (
+              <div className="traduciendo-capitulo" role="status">
+                <span>Traduciendo el capítulo… {progresoCapitulo} %</span>
+                <i style={{ width: `${progresoCapitulo}%` }} />
+              </div>
+            )}
+            {errorTraduccion && (
+              <button className="traduciendo-capitulo error" onClick={() => setErrorTraduccion(false)}>
+                No se pudo traducir este capítulo: se muestra en inglés. ✕
+              </button>
+            )}
             <NotasMargen
               notas={notasVisibles}
               subrayados={subrayados}
@@ -1095,6 +1249,7 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
         abierto={panel === 'ajustes'}
         prefs={prefs}
         onCambiar={(c) => setPrefs({ ...prefs, ...c })}
+        idioma={listo && esIngles(idiomaLibro()) ? <ControlTraduccion activa={enEspanol} onCambiar={cambiarIdioma} /> : undefined}
         onVerGuia={() => {
           setPanel(null);
           setGuia(true);
@@ -1146,7 +1301,7 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
                             style={{ paddingLeft: item.nivel * 16 }}
                             onClick={() => irA(item.href)}
                           >
-                            <span className="tit">{item.label}</span>
+                            <span className="tit">{titulo(item.label)}</span>
                             <MarcasIndice
                               aca={item === capitulo}
                               ibas={item === capituloIbas}
@@ -1205,9 +1360,13 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
           onCopiar={menu.nuevo ? copiarSeleccion : undefined}
           onBorrar={subrayadoDelMenu ? () => borrarSubrayado(subrayadoDelMenu.id) : undefined}
           onDefinir={menu.nuevo && esUnaPalabra(menu.nuevo.texto) ? definirSeleccion : undefined}
+          onTraducir={menu.nuevo && !enEspanol && esIngles(idiomaLibro()) ? traducirSeleccion : undefined}
+          onOriginal={menu.nuevo && enEspanol ? verOriginal : undefined}
+          sinSubrayar={enEspanol && !!menu.nuevo}
         />
       )}
-      {definiendo && <PanelDiccionario texto={definiendo} idioma={idiomaLibro()} onCerrar={cerrarDiccionario} />}
+      {definiendo && <PanelDiccionario texto={definiendo} idioma={idiomaVisible()} onCerrar={cerrarDiccionario} />}
+      {traduciendo && <PanelTraduccion texto={traduciendo.texto} modo={traduciendo.modo} onCerrar={cerrarTraduccion} />}
       {subrayadoConNota && (
         <EditorNota
           texto={subrayadoConNota.texto}

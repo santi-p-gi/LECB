@@ -55,6 +55,7 @@ export interface BookMeta {
   colecciones: string[]; // etiquetas de la estantería ("Facultad", "Novelas"…)
   modoTexto: boolean; // solo PDF: se lee como texto (reacomodado) en vez de la página original
   volverA: PuntoLectura | null; // hasta dónde había llegado, si ahora está releyendo más atrás
+  leerTraducido: boolean; // libro en inglés que se lee traducido al español
 }
 
 // Guardamos el archivo EPUB aparte para que listar la biblioteca sea liviano.
@@ -94,6 +95,7 @@ function completar(book: Partial<BookMeta> & { id: string; title: string }): Boo
     colecciones: [],
     modoTexto: false,
     volverA: null,
+    leerTraducido: false,
     ...book,
   };
 }

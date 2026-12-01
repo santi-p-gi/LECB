@@ -1,0 +1,3 @@
+*.gz binary
+*.dat binary
+*.wasm binary

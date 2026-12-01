@@ -22,6 +22,8 @@ import './Reader.css';
 import GuiaLector, { guiaYaVista } from './Guia';
 import { contarEvento } from '../estadisticas';
 import { MarcasIndice, PastillaVolver, useIndiceEnCapitulo, usePuntoLectura } from './PuntoLectura';
+import { ControlTraduccion, PanelTraduccion } from './Traduccion';
+import { esIngles, traducirVarios } from '../traductor';
 
 
 /* ---------- de la selección a rectángulos guardables ---------- */
@@ -262,23 +264,42 @@ interface TextoPdfProps {
   prefs: Preferencias;
   parte: number;
   onPartes: (cantidad: number) => void;
+  traducir: boolean; // leer en español
 }
 
-function TextoPdf({ pdf, indice, L, prefs, parte, onPartes }: TextoPdfProps) {
+function TextoPdf({ pdf, indice, L, prefs, parte, onPartes, traducir }: TextoPdfProps) {
   const [parrafos, setParrafos] = useState<{ indice: number; lista: Parrafo[] } | null>(null);
   const columnasRef = useRef<HTMLDivElement>(null);
   const avisar = useRef(onPartes);
   avisar.current = onPartes;
 
+  const [errorTraduccion, setErrorTraduccion] = useState(false);
   useEffect(() => {
     let cancelado = false;
-    parrafosDePagina(pdf, indice)
-      .then((lista) => !cancelado && setParrafos({ indice, lista }))
-      .catch(() => !cancelado && setParrafos({ indice, lista: [] }));
+    setErrorTraduccion(false);
+    (async () => {
+      const lista = await parrafosDePagina(pdf, indice).catch(() => [] as Parrafo[]);
+      if (!traducir || !lista.length) return lista;
+      // Leer en español: la página se traduce entera antes de mostrarla (si falla, va en inglés).
+      try {
+        const es = await traducirVarios(lista.map((p) => p.texto));
+        return lista.map((p, i) => ({ ...p, texto: es[i] }));
+      } catch (err) {
+        console.error(err);
+        if (!cancelado) setErrorTraduccion(true);
+        return lista;
+      }
+    })().then((lista) => !cancelado && setParrafos({ indice, lista }));
+    // Mientras se lee, la página siguiente se traduce de antemano.
+    if (traducir && indice + 1 < pdf.numPages) {
+      parrafosDePagina(pdf, indice + 1)
+        .then((sig) => (sig.length ? traducirVarios(sig.map((p) => p.texto), { prioridad: 10 }) : null))
+        .catch(() => {});
+    }
     return () => {
       cancelado = true;
     };
-  }, [pdf, indice]);
+  }, [pdf, indice, traducir]);
 
   const gap = 2 * L.mi;
   const columnas = L.doble ? 2 : 1;
@@ -306,13 +327,15 @@ function TextoPdf({ pdf, indice, L, prefs, parte, onPartes }: TextoPdfProps) {
       <div
         className="texto-pdf-columnas"
         ref={columnasRef}
-        lang={lista ? idiomaDe(lista) : undefined}
+        lang={lista ? (traducir && !errorTraduccion ? 'es' : idiomaDe(lista)) : undefined}
         style={{
           width: ancho, height: L.ch, columnCount: columnas, columnGap: gap,
           transform: `translateX(${-parte * (ancho + gap)}px)`,
           fontFamily: FUENTES[prefs.fuente].css, fontSize: TAMANOS[prefs.tam], lineHeight: prefs.lh,
         }}
       >
+        {!lista && traducir && <p className="texto-pdf-vacio">Traduciendo la página…</p>}
+        {errorTraduccion && <p className="texto-pdf-vacio">No se pudo traducir esta página: se muestra en inglés.</p>}
         {lista?.length === 0 && (
           <p className="texto-pdf-vacio">
             Esta página no tiene texto para mostrar (puede ser una imagen o una página escaneada). Para verla,
@@ -347,6 +370,9 @@ export default function LectorPdf({ bookId, onClose }: { bookId: string; onClose
   } | null>(null);
   const [notaAbierta, setNotaAbierta] = useState<string | null>(null);
   const [definiendo, setDefiniendo] = useState<{ texto: string; idioma: string } | null>(null); // diccionario
+  const [traduciendo, setTraduciendo] = useState<string | null>(null); // texto seleccionado a traducir
+  const [enEspanol, setEnEspanol] = useState(false); // leer en español (en modo texto)
+  const [idiomaPdf, setIdiomaPdf] = useState<string | null>(null); // los PDF casi nunca dicen su idioma: se adivina
   const [inmersivo, setInmersivo] = useState(false);
   const [arrastre, setArrastre] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -403,6 +429,7 @@ export default function LectorPdf({ bookId, onClose }: { bookId: string; onClose
       setMarcadores(m.bookmarks);
       setSubrayados(m.highlights);
       setModoTexto(m.modoTexto);
+      setEnEspanol(m.leerTraducido);
       setActual(Math.min(Math.max(0, Number(m.location) || 0), doc.numPages - 1));
       setPdf(doc);
       updateBook(bookId, { lastOpenedAt: Date.now() });
@@ -418,6 +445,31 @@ export default function LectorPdf({ bookId, onClose }: { bookId: string; onClose
       if (doc) cerrarPdf(doc);
     };
   }, [bookId]);
+
+  // El idioma se adivina con el texto de una página del principio (una vez, al abrir).
+  useEffect(() => {
+    if (!pdf) return;
+    let vigente = true;
+    const muestra = Math.min(pdf.numPages - 1, 2);
+    parrafosDePagina(pdf, muestra)
+      .then((p) => vigente && setIdiomaPdf(idiomaDe(p)))
+      .catch(() => {});
+    return () => {
+      vigente = false;
+    };
+  }, [pdf]);
+  const pdfEnIngles = esIngles(idiomaPdf);
+  const cerrarTraduccion = () => setTraduciendo(null);
+
+  function cambiarIdioma(activa: boolean) {
+    setEnEspanol(activa);
+    updateBook(bookId, { leerTraducido: activa });
+    // La traducción se lee en modo texto (en la página original el texto está "dibujado").
+    if (activa) {
+      cambiarVista(true);
+      contarEvento('leer-traducido');
+    }
+  }
 
   /* ---------- medidas según la pantalla y la forma del PDF ---------- */
   useEffect(() => {
@@ -709,7 +761,7 @@ export default function LectorPdf({ bookId, onClose }: { bookId: string; onClose
   const teclado = useRef((_: KeyboardEvent) => {});
   teclado.current = (e: KeyboardEvent) => {
     // Con el diccionario abierto, el teclado no mueve el libro (el panel se cierra con Escape).
-    if (definiendo) return;
+    if (definiendo || traduciendo) return;
     // Con la guía abierta, el teclado no mueve el libro (Escape la cierra).
     if (guia) {
       if (e.key === 'Escape') setGuia(false);
@@ -1004,7 +1056,7 @@ export default function LectorPdf({ bookId, onClose }: { bookId: string; onClose
             )}
             <div ref={contenidoRef} className="contenido-pdf">
               {pdf && modoTexto && (
-                <TextoPdf pdf={pdf} indice={inicio} L={L} prefs={prefs} parte={parte} onPartes={alMedirPartes} />
+                <TextoPdf pdf={pdf} indice={inicio} L={L} prefs={prefs} parte={parte} onPartes={alMedirPartes} traducir={enEspanol && pdfEnIngles} />
               )}
               {pdf && !modoTexto &&
                 visibles.map((p, i) => (
@@ -1103,6 +1155,15 @@ export default function LectorPdf({ bookId, onClose }: { bookId: string; onClose
         onCambiar={(c) => setPrefs({ ...prefs, ...c })}
         soloTema={!modoTexto}
         vistaPdf={{ texto: modoTexto, onCambiar: cambiarVista }}
+        idioma={
+          pdfEnIngles ? (
+            <ControlTraduccion
+              activa={enEspanol && modoTexto}
+              onCambiar={cambiarIdioma}
+              nota="El PDF está en inglés: LECB lo puede traducir mientras leés (en modo texto), sin que salga de tu dispositivo."
+            />
+          ) : undefined
+        }
         onVerGuia={() => {
           setPanel(null);
           setGuia(true);
@@ -1131,6 +1192,15 @@ export default function LectorPdf({ bookId, onClose }: { bookId: string; onClose
               : undefined
           }
           onBorrar={subrayadoDelMenu ? () => borrarSubrayado(subrayadoDelMenu.id) : undefined}
+          onTraducir={
+            menu.nuevo && pdfEnIngles
+              ? () => {
+                  setTraduciendo(menu.nuevo!.texto);
+                  contarEvento('traducir');
+                  cerrarMenu();
+                }
+              : undefined
+          }
           onDefinir={
             menu.nuevo && pdf && esUnaPalabra(menu.nuevo.texto)
               ? () => {
@@ -1150,6 +1220,7 @@ export default function LectorPdf({ bookId, onClose }: { bookId: string; onClose
       {definiendo && (
         <PanelDiccionario texto={definiendo.texto} idioma={definiendo.idioma} onCerrar={() => setDefiniendo(null)} />
       )}
+      {traduciendo && <PanelTraduccion texto={traduciendo} modo="traducir" onCerrar={cerrarTraduccion} />}
       {subrayadoConNota && (
         <EditorNota
           texto={subrayadoConNota.texto}

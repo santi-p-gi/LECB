@@ -20,13 +20,20 @@ interface MenuProps {
   onCopiar?: () => void;
   onBorrar?: () => void;
   onDefinir?: () => void; // solo si se seleccionó una sola palabra
+  onTraducir?: () => void; // libro en inglés: traducir lo seleccionado
+  onOriginal?: () => void; // libro leído en español: ver cómo era en inglés
+  sinSubrayar?: boolean; // libro leído en español: se subraya sobre el original
 }
 
-export function MenuSubrayado({ posicion, colorActual, tieneNota, onColor, onNota, onCopiar, onBorrar, onDefinir }: MenuProps) {
+export function MenuSubrayado({ posicion, colorActual, tieneNota, onColor, onNota, onCopiar, onBorrar, onDefinir, onTraducir, onOriginal, sinSubrayar }: MenuProps) {
   // En pantallas táctiles el sistema pone su propio menú arriba de la selección: el nuestro va abajo.
   const tactil = window.matchMedia?.('(pointer: coarse)').matches ?? false;
   const arriba = !tactil && posicion.arriba > 120;
-  const medio = onDefinir ? 180 : 150; // la mitad del ancho del menú, para que no se salga de la pantalla
+  // En el celular, si no entra todo, "Copiar" se va: el menú del sistema ya lo ofrece.
+  const copiar = onCopiar && !(tactil && onDefinir && onTraducir && !sinSubrayar) ? onCopiar : undefined;
+  const acciones = [!sinSubrayar, onDefinir, onTraducir, onOriginal, copiar, onBorrar].filter(Boolean).length;
+  // La mitad del ancho del menú, para que no se salga de la pantalla.
+  const medio = Math.min(((sinSubrayar ? 0 : 140) + 72 * acciones + 20) / 2, window.innerWidth / 2 - 6);
   const x = Math.min(Math.max(posicion.x, medio), window.innerWidth - medio);
   const estilo = arriba
     ? { left: x, top: posicion.arriba - 10, transform: 'translate(-50%, -100%)' }
@@ -41,7 +48,7 @@ export function MenuSubrayado({ posicion, colorActual, tieneNota, onColor, onNot
       // Evita que el clic en el menú borre la selección del texto antes de usarla.
       onMouseDown={(e) => e.preventDefault()}
     >
-      {ORDEN_COLORES.map((c) => (
+      {!sinSubrayar && ORDEN_COLORES.map((c) => (
         <button
           key={c}
           className="color-subrayado"
@@ -51,10 +58,12 @@ export function MenuSubrayado({ posicion, colorActual, tieneNota, onColor, onNot
           onClick={() => onColor(c)}
         />
       ))}
-      <span className="menu-sep" />
-      <button className="menu-accion" onClick={onNota}>{tieneNota ? 'Editar nota' : 'Nota'}</button>
+      {!sinSubrayar && <span className="menu-sep" />}
+      {!sinSubrayar && <button className="menu-accion" onClick={onNota}>{tieneNota ? 'Editar nota' : 'Nota'}</button>}
       {onDefinir && <button className="menu-accion" onClick={onDefinir}>Definir</button>}
-      {onCopiar && <button className="menu-accion" onClick={onCopiar}>Copiar</button>}
+      {onTraducir && <button className="menu-accion" onClick={onTraducir}>Traducir</button>}
+      {onOriginal && <button className="menu-accion" onClick={onOriginal}>Ver original</button>}
+      {copiar && <button className="menu-accion" onClick={copiar}>Copiar</button>}
       {onBorrar && <button className="menu-accion peligro" onClick={onBorrar}>Borrar</button>}
     </div>
   );
