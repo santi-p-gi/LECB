@@ -83,7 +83,7 @@ export default function App() {
         // epub.js se descarga recién al importar el primer libro (la portada carga más rápido).
         const { readEpubInfo, tieneDrm } = await import('./epub');
         if (await tieneDrm(datos)) throw new ErrorImportacion(MENSAJE_DRM);
-        info = await readEpubInfo(datos);
+        info = await readEpubInfo(datos, nombre);
       }
     } catch (err) {
       if (err instanceof ErrorImportacion) throw err;

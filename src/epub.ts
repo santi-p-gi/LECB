@@ -24,6 +24,7 @@ export function ponerTraduccion(book: Book, traduccion: Traduccion | null) {
 // cuando se muestra el capítulo que la usa.
 export function abrirEpub(data: ArrayBuffer): Book {
   const book = ePub(data, { replacements: 'none' });
+  repararIndiceDePaginas(book);
 
   book.spine.hooks.serialize.register(async (_: string, seccion: SeccionSerializada) => {
     // Primero la traducción (si está puesta), después las imágenes.
@@ -53,6 +54,19 @@ export function abrirEpub(data: ArrayBuffer): Book {
   });
 
   return book;
+}
+
+// Algunos EPUB armados por programas (por ejemplo, los escaneos de Internet Archive) nombran
+// en su lista de páginas archivos que no existen, como una tapa que nunca se incluyó.
+// epub.js se traba con eso; como hacen otros lectores, esas entradas se saltean.
+function repararIndiceDePaginas(book: Book) {
+  type Paquete = { spine: { idref: string }[]; manifest: Record<string, unknown> };
+  const spine = book.spine as unknown as { unpack(paquete: Paquete, ...resto: unknown[]): void };
+  const original = spine.unpack.bind(spine);
+  spine.unpack = (paquete, ...resto) => {
+    paquete.spine = paquete.spine.filter((item) => paquete.manifest[item.idref]);
+    return original(paquete, ...resto);
+  };
 }
 
 export interface SeccionSpine {
@@ -141,11 +155,21 @@ export async function tieneDrm(data: ArrayBuffer): Promise<boolean> {
   });
 }
 
-export async function readEpubInfo(data: ArrayBuffer) {
+// Título a partir del nombre del archivo, para los EPUB que no traen el suyo:
+// "2015.163355.The-Science-Of-Psychic-Healing.epub" → "The Science Of Psychic Healing".
+export const tituloDeArchivo = (nombre: string) =>
+  nombre
+    .replace(/\.epub$/i, '')
+    .replace(/^[\d.\s_-]+(?=\p{L})/u, '') // números de catálogo al principio
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || 'Sin título';
+
+export async function readEpubInfo(data: ArrayBuffer, nombreArchivo = '') {
   const book = abrirEpub(data);
   try {
     const metadata = await book.loaded.metadata;
-    const title = metadata.title || 'Sin título';
+    const title = metadata.title?.trim() || tituloDeArchivo(nombreArchivo);
 
     let cover: Blob | null = null;
     const coverUrl = await book.coverUrl();

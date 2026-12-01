@@ -28,6 +28,7 @@ import { contarEvento } from '../estadisticas';
 import { MarcasIndice, PastillaVolver, useIndiceEnCapitulo, usePuntoLectura } from './PuntoLectura';
 import { ControlTraduccion, PanelTraduccion } from './Traduccion';
 import { esIngles, traducirVarios } from '../traductor';
+import { adivinarIdioma, idiomaDeclarado } from '../idioma';
 import { ATRIBUTO_ORIGINAL, cfiDeBloqueOriginal, pretraducir, SELECTOR_BLOQUES, traducirCapitulo } from '../traduccionEpub';
 
 interface ReaderProps {
@@ -183,6 +184,22 @@ const compararCfi = (a: string, b: string) => new EpubCFI().compare(a, b);
 // Número de página (empieza en 1). Los tipos de epub.js dicen otra cosa, pero devuelve un número.
 const numeroPagina = (book: Book, cfi: string) => Number(book.locations.locationFromCfi(cfi)) + 1;
 
+// Junta texto de algunos capítulos del principio (salteando la tapa) para adivinar el idioma.
+async function adivinarIdiomaDelLibro(book: Book) {
+  let texto = '';
+  const secciones = (book.spine as unknown as { spineItems: { url: string }[] }).spineItems ?? [];
+  for (const s of secciones.slice(1, 12)) {
+    try {
+      const doc = (await book.load(s.url)) as Document;
+      texto += ' ' + (doc.body?.textContent ?? doc.documentElement.textContent ?? '');
+    } catch {
+      // un capítulo que no se lee no importa
+    }
+    if (texto.length > 4000) break;
+  }
+  return adivinarIdioma(texto);
+}
+
 export default function Reader({ bookId, onClose }: ReaderProps) {
   // useState: datos que redibujan la pantalla al cambiar.
   const [prefs, setPrefs] = useState(cargarPreferencias);
@@ -212,6 +229,7 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
   const [progresoCapitulo, setProgresoCapitulo] = useState<number | null>(null); // % del capítulo traducido
   const [errorTraduccion, setErrorTraduccion] = useState(false);
   const pretraducidos = useRef(new Set<number>());
+  const [idioma, setIdioma] = useState('es'); // idioma del libro (declarado o adivinado)
   const [titulosEs, setTitulosEs] = useState<Map<string, string>>(new Map()); // índice traducido
   const [notasVisibles, setNotasVisibles] = useState<NotaVisible[]>([]); // notas en la página actual
   const [inmersivo, setInmersivo] = useState(false);
@@ -262,8 +280,9 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
       setSubrayados(m.highlights);
       subrayadosRef.current = m.highlights;
       setIndice(plano);
-      const idioma = (book.packaging?.metadata as { language?: string } | undefined)?.language;
-      setEnEspanol(m.leerTraducido && esIngles(idioma));
+      const declarado = idiomaDeclarado((book.packaging?.metadata as { language?: string } | undefined)?.language);
+      if (declarado) setIdioma(declarado);
+      setEnEspanol(m.leerTraducido && esIngles(declarado));
       if (m.locations) {
         book.locations.load(m.locations);
         setPaginas(infoPaginas(book));
@@ -273,6 +292,14 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
 
       await primeraVista.current.promesa;
       if (cancelado) return;
+
+      // Si el libro no dice en qué idioma está, se adivina leyendo un poco de texto.
+      if (!declarado) {
+        const adivinado = await adivinarIdiomaDelLibro(book);
+        if (cancelado) return;
+        setIdioma(adivinado);
+        if (m.leerTraducido && esIngles(adivinado)) setEnEspanol(true);
+      }
 
       // Dónde empieza cada capítulo (se calcula una vez y se guarda).
       let capitulos = m.capitulos;
@@ -861,8 +888,7 @@ export default function Reader({ bookId, onClose }: ReaderProps) {
   }
 
   // Idioma del libro (de sus datos), para buscar la palabra en la sección correcta del diccionario.
-  const idiomaLibro = () =>
-    String((bookRef.current?.packaging?.metadata as { language?: string } | undefined)?.language ?? 'es').slice(0, 2).toLowerCase();
+  const idiomaLibro = () => idioma;
   // Leyendo traducido, el texto que se ve (y se busca en el diccionario) está en español.
   const idiomaVisible = () => (enEspanol ? 'es' : idiomaLibro());
 

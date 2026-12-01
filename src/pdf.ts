@@ -1,5 +1,6 @@
 // Todo lo de PDF: abrir, leer datos y portada, índice y búsqueda de texto. Usa pdf.js.
 import * as pdfjs from 'pdfjs-dist';
+import { adivinarIdioma } from './idioma';
 import urlTrabajador from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { colorDePortada, colorDeRespaldo } from './colores';
 import { ESPACIO, MAX_RESULTADOS, normalizar, normalizarCodigo, OMITIR, type Resultado } from './busqueda';
@@ -325,15 +326,7 @@ export async function parrafosDePagina(pdf: DocumentoPdf, indice: number): Promi
 }
 
 // Idioma aproximado del texto (para cortar bien las palabras con guion al justificar).
-export function idiomaDe(parrafos: Parrafo[]) {
-  const texto = ` ${parrafos.map((p) => p.texto).join(' ').slice(0, 4000).toLowerCase()} `;
-  const contar = (palabras: string[]) => palabras.reduce((n, w) => n + texto.split(` ${w} `).length - 1, 0);
-  const es = contar(['de', 'la', 'que', 'el', 'en', 'los', 'del', 'las', 'por', 'una']);
-  const en = contar(['the', 'of', 'and', 'to', 'is', 'that', 'with', 'for', 'this', 'are']);
-  const pt = contar(['não', 'uma', 'com', 'os', 'do', 'da', 'ao', 'são']);
-  if (pt > es && pt > en) return 'pt';
-  return en > es ? 'en' : 'es';
-}
+export const idiomaDe = (parrafos: Parrafo[]) => adivinarIdioma(parrafos.map((p) => p.texto).join(' '));
 
 // Comienzo del texto de una página, para "Te quedaste en…".
 export async function fraseDePagina(pdf: DocumentoPdf, indice: number) {
