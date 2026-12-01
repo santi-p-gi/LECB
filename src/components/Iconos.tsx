@@ -134,18 +134,17 @@ export const Resaltador = () => (
   </svg>
 );
 
-export const Diccionario = () => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5v-15Z" />
-    <path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3" />
-    <path d="m9.5 13 2.5-6 2.5 6m-4.2-1.8h3.4" />
-  </svg>
-);
-
 export const Pellizco = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <rect x="5" y="2.5" width="14" height="19" rx="2.5" />
     <path d="M9 9 7.5 7.5M15 9l1.5-1.5M9 15l-1.5 1.5M15 15l1.5 1.5" />
     <circle cx="12" cy="12" r="1.6" />
+  </svg>
+);
+
+export const Traducir = () => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 5h9M7.5 3v2M5 5c.6 3.3 2.7 6 6 7.5M10 5c-.6 3.3-2.7 6-6 7.5" />
+    <path d="m12 21 4-9 4 9m-6.6-3h5.2" />
   </svg>
 );

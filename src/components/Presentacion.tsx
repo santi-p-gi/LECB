@@ -1,6 +1,6 @@
 // Presentación de LECB: qué se puede hacer y cómo empezar. Va arriba para quien llega por primera
 // vez y al final de la página para quien ya tiene libros (esa persona viene a leer).
-import { Altavoz, Cinta, Diccionario, LibroAbierto, Pellizco, Resaltador } from './Iconos';
+import { Altavoz, Cinta, LibroAbierto, Pellizco, Resaltador, Traducir } from './Iconos';
 
 const FUNCIONES = [
   {
@@ -14,9 +14,9 @@ const FUNCIONES = [
     texto: 'Cuatro colores de subrayado y notas al margen. Después las encontrás todas juntas y las podés descargar.',
   },
   {
-    icono: <Diccionario />,
-    titulo: 'Diccionario a un toque',
-    texto: '¿Una palabra que no conocés? Seleccionala y tocá «Definir», sin salir del libro.',
+    icono: <Traducir />,
+    titulo: 'Libros en inglés, en español',
+    texto: 'LECB te traduce el libro mientras leés, sin que salga de tu dispositivo. Y si una palabra no la conocés, tocá «Definir».',
   },
   {
     icono: <Altavoz />,

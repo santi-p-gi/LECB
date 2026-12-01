@@ -70,7 +70,7 @@ export default function GuiaLector({ conSubrayados, conVoz = conSubrayados, onCe
       ? [
           {
             titulo: 'Subrayá y anotá',
-            texto: 'Seleccioná un texto para subrayarlo en colores, agregarle una nota o copiarlo. Si seleccionás una sola palabra, «Definir» te muestra qué significa.',
+            texto: 'Seleccioná un texto para subrayarlo en colores, agregarle una nota o copiarlo. Si seleccionás una sola palabra, «Definir» te muestra qué significa; y en un libro en inglés, «Traducir» te lo pasa al español.',
             dibujo: <DibujoSubrayar />,
           },
         ]
@@ -82,7 +82,7 @@ export default function GuiaLector({ conSubrayados, conVoz = conSubrayados, onCe
           <li><Lupa /> Buscar en el libro</li>
           <li><Lista /> Índice{conSubrayados ? ', marcadores y subrayados' : ' y marcadores'}</li>
           <li><Cinta /> Marcar la página</li>
-          <li><b className="guia-aa">Aa</b> Tema, letra, tamaño y cómo pasar página</li>
+          <li><b className="guia-aa">Aa</b> Tema, letra, tamaño, cómo pasar página y, en libros en inglés, «Leer en español»</li>
           {conVoz && <li><Altavoz /> Leer en voz alta</li>}
         </ul>
       ),
